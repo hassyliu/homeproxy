@@ -13,6 +13,7 @@ LUCI_DEPENDS:= \
 	+ucode-mod-digest
 
 PKG_NAME:=luci-app-homeproxy
+PKG_VERSION:=2026.12.17
 
 define Package/luci-app-homeproxy/conffiles
 /etc/config/homeproxy
