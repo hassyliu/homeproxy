@@ -39,13 +39,18 @@ function splitLines(value) {
 }
 
 /* 多行文本框 <-> UCI list 之间的转换 */
-function listTextValue(section, option, title, description, datatype, errmsg) {
+function listTextValue(section, option, title, description, check, errmsg) {
 	let o = section.option(form.TextValue, option, title, description);
 	o.rows = 8;
 	o.monospace = true;
 	o.modalonly = true;
-	o.cfgvalue = function(section_id) {
-		let value = this.super('cfgvalue', [section_id]);
+	/*
+	 * 不能覆盖 cfgvalue：LuCI 加载时会以 cfgvalue(section_id, value) 两个参数
+	 * 写入缓存，覆盖后缓存丢失，文本框显示为空。这里在 load 阶段把 list 拼成多行文本。
+	 */
+	o.load = function(section_id) {
+		let value = uci.get(this.uciconfig || this.section.uciconfig || this.map.config,
+			this.ucisection || section_id, this.ucioption || this.option);
 		return Array.isArray(value) ? value.join('\n') : (value || '');
 	};
 	o.write = function(section_id, value) {
@@ -58,7 +63,7 @@ function listTextValue(section, option, title, description, datatype, errmsg) {
 	};
 	o.validate = function(section_id, value) {
 		for (let i of splitLines(value))
-			if (!stubValidator.apply(datatype, i))
+			if (!check(i))
 				return _('Expecting: %s').format(errmsg) + ' (' + i + ')';
 
 		return true;
@@ -143,11 +148,13 @@ return view.extend({
 
 		listTextValue(s, 'domain_suffix', _('Domain'),
 			_('One domain per line. A domain also matches all of its subdomains, e.g. <code>google.com</code> matches <code>www.google.com</code>.'),
-			'hostname', _('valid hostname'));
+			(v) => stubValidator.apply('hostname', v), _('valid hostname'));
 
 		listTextValue(s, 'ip_cidr', _('IP / IP CIDR'),
 			_('One entry per line, e.g. <code>1.1.1.1</code> or <code>91.108.0.0/16</code>.'),
-			'or(cidr, ipaddr)', _('valid IP address or CIDR'));
+			/* validation.types 里没有 or(cidr, ipaddr) 这种组合键，需分别校验 */
+			(v) => stubValidator.apply('cidr', v) || stubValidator.apply('ipaddr', v),
+			_('valid IP address or CIDR'));
 
 		return m.render();
 	}
