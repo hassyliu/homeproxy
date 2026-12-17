@@ -3101,3 +3101,45 @@ msgstr "有效端口值"
 #: htdocs/luci-static/resources/homeproxy.js:328
 msgid "valid uuid"
 msgstr "有效 uuid"
+
+msgid "Shunt Rules"
+msgstr "分流规则"
+
+msgid "Shunt rule"
+msgstr "分流规则"
+
+msgid "Add a shunt rule"
+msgstr "新增分流规则"
+
+msgid "Send matched domains / IPs to a specified node. These rules take priority over the routing settings on the client page, and are matched from top to bottom."
+msgstr "将匹配的域名 / IP 发送到指定节点。这些规则优先于客户端设置页面中的路由设置，并按从上到下的顺序匹配。"
+
+msgid "Domain rules take effect after the domain is resolved again, it is recommended to clear the DNS cache of the client device after changing."
+msgstr "域名规则需要在域名重新解析后才会生效，修改后建议清除客户端设备的 DNS 缓存。"
+
+msgid "Node to use for matched traffic."
+msgstr "匹配的流量使用的节点。"
+
+msgid "Match"
+msgstr "匹配内容"
+
+msgid "%d domains"
+msgstr "%d 个域名"
+
+msgid "%d IPs"
+msgstr "%d 个 IP"
+
+msgid "Domain"
+msgstr "域名"
+
+msgid "One domain per line. A domain also matches all of its subdomains, e.g. <code>google.com</code> matches <code>www.google.com</code>."
+msgstr "每行一个域名。域名同时匹配其所有子域名，例如 <code>google.com</code> 可匹配 <code>www.google.com</code>。"
+
+msgid "IP / IP CIDR"
+msgstr "IP / IP 段"
+
+msgid "One entry per line, e.g. <code>1.1.1.1</code> or <code>91.108.0.0/16</code>."
+msgstr "每行一个，例如 <code>1.1.1.1</code> 或 <code>91.108.0.0/16</code>。"
+
+msgid "valid IP address or CIDR"
+msgstr "有效 IP 地址或 CIDR"

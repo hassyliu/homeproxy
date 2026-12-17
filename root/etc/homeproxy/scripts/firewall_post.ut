@@ -107,6 +107,31 @@ const control_info = {};
 for (let i in control_options)
 	control_info[i] = uci.get(cfgname, 'control', i);
 
+/* 分流规则中的 IP 必须先进入 sing-box，才能按规则选择节点 */
+function to_list(v) {
+	return (type(v) === 'array') ? v : (v ? [v] : []);
+}
+
+let shunt_ipv4_ips = [], shunt_ipv6_ips = [];
+uci.foreach(cfgname, 'shunt_rule', (cfg) => {
+	if (cfg.enabled !== '1' || isEmpty(cfg.outbound))
+		return;
+	if (!(cfg.outbound in ['direct-out', 'block-out']) && uci.get(cfgname, cfg.outbound) !== 'node')
+		return;
+
+	for (let ip in to_list(cfg.ip_cidr)) {
+		if (match(ip, /^[0-9.]+(\/[0-9]+)?$/))
+			push(shunt_ipv4_ips, ip);
+		else if (match(ip, /^[0-9A-Fa-f:.]+(\/[0-9]+)?$/) && index(ip, ':') !== -1)
+			push(shunt_ipv6_ips, ip);
+	}
+});
+
+if (length(shunt_ipv4_ips))
+	control_info.wan_proxy_ipv4_ips = uniq([...to_list(control_info.wan_proxy_ipv4_ips), ...shunt_ipv4_ips]);
+if (length(shunt_ipv6_ips))
+	control_info.wan_proxy_ipv6_ips = uniq([...to_list(control_info.wan_proxy_ipv6_ips), ...shunt_ipv6_ips]);
+
 const dns_redirect = uci.get(cfgname, 'infra', 'dns_redirect') || '1';
 const dns_hijacked = uci.get('dhcp', '@dnsmasq[0]', 'dns_redirect') || '0',
       dns_port = uci.get('dhcp', '@dnsmasq[0]', 'port') || '53';

@@ -104,6 +104,14 @@ start_service() {
 			sed -r -e '/^\s*$/d' -e "s/(.*)/server=\/\1\/127.0.0.1#$dns_port\nnftset=\/\1\\/4#inet#fw4#homeproxy_wan_proxy_addr_v4$wan_nftset_v6/g" \
 				"$HP_DIR/resources/proxy_list.txt" > "$DNSMASQ_DIR/proxy_list.conf"
 		fi
+
+		# 分流规则：域名交给 sing-box 解析，解析结果加入代理集合
+		if [ -s "$RUN_DIR/shunt_list.txt" ]; then
+			local shunt_nftset_v6
+			[ "$ipv6_support" -eq "0" ] || shunt_nftset_v6=",6#inet#fw4#homeproxy_wan_proxy_addr_v6"
+			sed -r -e '/^\s*$/d' -e "s/(.*)/server=\/\1\/127.0.0.1#$dns_port\nnftset=\/\1\\/4#inet#fw4#homeproxy_wan_proxy_addr_v4$shunt_nftset_v6/g" \
+				"$RUN_DIR/shunt_list.txt" > "$DNSMASQ_DIR/shunt_list.conf"
+		fi
 		/etc/init.d/dnsmasq restart >"/dev/null" 2>&1
 
 		# Setup routing table
@@ -309,7 +317,8 @@ stop_service() {
 	/etc/init.d/dnsmasq restart >"/dev/null" 2>&1
 
 	rm -f "$RUN_DIR/sing-box-c.json" "$RUN_DIR/sing-box-c.log" \
-		"$RUN_DIR/sing-box-s.json" "$RUN_DIR/sing-box-s.log"
+		"$RUN_DIR/sing-box-s.json" "$RUN_DIR/sing-box-s.log" \
+		"$RUN_DIR/shunt_list.txt"
 
 	log "Service stopped."
 }

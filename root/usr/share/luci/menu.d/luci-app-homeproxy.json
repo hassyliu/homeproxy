@@ -18,6 +18,14 @@
 			"path": "homeproxy/client"
 		}
 	},
+	"admin/services/homeproxy/shunt": {
+		"title": "Shunt Rules",
+		"order": 12,
+		"action": {
+			"type": "view",
+			"path": "homeproxy/shunt"
+		}
+	},
 	"admin/services/homeproxy/node": {
 		"title": "Node Settings",
 		"order": 15,

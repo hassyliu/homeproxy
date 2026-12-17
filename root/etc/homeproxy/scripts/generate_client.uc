@@ -7,7 +7,7 @@
 
 'use strict';
 
-import { readfile, writefile } from 'fs';
+import { readfile, unlink, writefile } from 'fs';
 import { isnan } from 'math';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
@@ -132,6 +132,51 @@ if (match(proxy_mode, /tun/)) {
 }
 
 const log_level = uci.get(uciconfig, ucimain, 'log_level') || 'warn';
+
+/* Shunt rules: 优先于主路由规则的域名/IP 分流 */
+const ucishuntrule = 'shunt_rule';
+
+function to_array(res) {
+	if (isEmpty(res))
+		return [];
+
+	return (type(res) === 'array') ? res : [res];
+}
+
+let shunt_rules = [],
+    shunt_domains = [],
+    shunt_nodes = [];
+
+uci.foreach(uciconfig, ucishuntrule, (cfg) => {
+	if (cfg.enabled !== '1' || isEmpty(cfg.outbound))
+		return;
+
+	/* 域名会写进 dnsmasq 配置，只接受合法字符 */
+	const domain_suffix = filter(to_array(cfg.domain_suffix), (l) => match(l, /^[A-Za-z0-9._-]+$/)),
+	      ip_cidr = filter(to_array(cfg.ip_cidr), (l) => match(l, /^[0-9A-Fa-f.:\/]+$/));
+
+	if (isEmpty(domain_suffix) && isEmpty(ip_cidr))
+		return;
+
+	if (!(cfg.outbound in ['direct-out', 'block-out'])) {
+		if (uci.get(uciconfig, cfg.outbound) !== ucinode) {
+			warn(sprintf('Shunt rule %s: node %s is missing, skipped.\n', cfg.label || cfg['.name'], cfg.outbound));
+			return;
+		}
+
+		push(shunt_nodes, cfg.outbound);
+	}
+
+	push(shunt_rules, {
+		outbound: cfg.outbound,
+		domain_suffix: length(domain_suffix) ? domain_suffix : null,
+		ip_cidr: length(ip_cidr) ? ip_cidr : null
+	});
+	shunt_domains = [...shunt_domains, ...domain_suffix];
+});
+
+shunt_nodes = uniq(shunt_nodes);
+shunt_domains = uniq(shunt_domains);
 /* UCI config end */
 
 /* Config helper start */
@@ -389,6 +434,16 @@ function get_ruleset(cfg) {
 		push(rules, isEmpty(i) ? null : 'cfg-' + i + '-rule');
 	return rules;
 }
+
+function get_shunt_outbound(node) {
+	if (node in ['direct-out', 'block-out'])
+		return node;
+	/* 和主节点相同时直接复用 main-out，避免重复建立出站 */
+	else if (node === main_node)
+		return 'main-out';
+	else
+		return 'cfg-' + node + '-out';
+}
 /* Config helper end */
 
 const config = {};
@@ -445,6 +500,49 @@ if (!isEmpty(main_node)) {
 		...parse_dnsserver(dns_server, 'tcp')
 	});
 	config.dns.final = 'main-dns';
+
+	/* Shunt rules: 域名通过对应节点解析，优先于后面的 DNS 规则 */
+	if (length(shunt_domains)) {
+		/* 过滤 SVCB/HTTPS 查询，避免客户端绕过 nftset */
+		push(config.dns.rules, {
+			domain_suffix: shunt_domains,
+			query_type: [64, 65],
+			action: 'reject'
+		});
+
+		let shunt_dns_nodes = [];
+		for (let rule in shunt_rules) {
+			if (isEmpty(rule.domain_suffix) || rule.outbound === 'block-out')
+				continue;
+
+			let server;
+			if (rule.outbound === 'direct-out')
+				server = (routing_mode === 'bypass_mainland_china') ? 'china-dns' : 'default-dns';
+			else if (get_shunt_outbound(rule.outbound) === 'main-out')
+				server = 'main-dns';
+			else {
+				server = 'shunt-' + rule.outbound + '-dns';
+				push(shunt_dns_nodes, rule.outbound);
+			}
+
+			push(config.dns.rules, {
+				domain_suffix: rule.domain_suffix,
+				action: 'route',
+				server: server
+			});
+		}
+
+		for (let node in uniq(shunt_dns_nodes))
+			push(config.dns.servers, {
+				tag: 'shunt-' + node + '-dns',
+				domain_resolver: {
+					server: 'default-dns',
+					strategy: (ipv6_support !== '1') ? 'ipv4_only' : null
+				},
+				detour: get_shunt_outbound(node),
+				...parse_dnsserver(dns_server, 'tcp')
+			});
+	}
 
 	if (length(direct_domain_list))
 		push(config.dns.rules, {
@@ -770,6 +868,19 @@ if (!isEmpty(main_node)) {
 	}
 }
 
+/* Shunt outbounds: 分流规则用到、但上面还没生成的节点 */
+for (let node in shunt_nodes) {
+	const tag = get_shunt_outbound(node);
+	if (length(filter([...config.outbounds, ...config.endpoints], (o) => o?.tag === tag)))
+		continue;
+
+	const node_cfg = uci.get_all(uciconfig, node) || {};
+	if (node_cfg.type === 'wireguard')
+		push(config.endpoints, generate_endpoint(node_cfg));
+	else
+		push(config.outbounds, generate_outbound(node_cfg));
+}
+
 if (isEmpty(config.endpoints))
 	config.endpoints = null;
 /* Outbound end */
@@ -790,6 +901,15 @@ config.route = {
 	auto_detect_interface: isEmpty(default_interface) ? true : null,
 	default_interface: default_interface
 };
+
+/* Shunt rules: 紧跟在 sniff 之后，优先于其它所有路由规则 */
+for (let rule in shunt_rules)
+	push(config.route.rules, {
+		domain_suffix: rule.domain_suffix,
+		ip_cidr: rule.ip_cidr,
+		action: (rule.outbound === 'block-out') ? 'reject' : 'route',
+		outbound: (rule.outbound === 'block-out') ? null : get_shunt_outbound(rule.outbound)
+	});
 
 /* Routing rules */
 if (!isEmpty(main_node)) {
@@ -956,3 +1076,9 @@ if (routing_mode in ['bypass_mainland_china', 'custom']) {
 
 system('mkdir -p ' + RUN_DIR);
 writefile(RUN_DIR + '/sing-box-c.json', sprintf('%.J\n', removeBlankAttrs(config)));
+
+/* 分流域名交给 init 脚本生成 dnsmasq nftset 规则 */
+if (length(shunt_domains))
+	writefile(RUN_DIR + '/shunt_list.txt', join('\n', shunt_domains) + '\n');
+else
+	unlink(RUN_DIR + '/shunt_list.txt');
