@@ -141,6 +141,23 @@ const methods = {
 		}
 	},
 
+	geosite_list_read: {
+		call: function() {
+			const content = trim(readfile(`${HP_DIR}/resources/geosite_list.txt`));
+			return { names: content ? split(content, /[\r\n]+/) : [] };
+		}
+	},
+	geosite_fetch: {
+		args: { name: 'name' },
+		call: function(req) {
+			if (type(req.args?.name) !== 'string' || !match(req.args.name, /^[a-z0-9][a-z0-9!@._-]*$/))
+				return { result: false, error: 'illegal name' };
+
+			const exit_code = system(`sh ${HP_DIR}/scripts/update_ruleset.sh fetch ${shellquote(req.args.name)}`);
+			return { result: (exit_code === 0) };
+		}
+	},
+
 	log_clean: {
 		args: { type: 'type' },
 		call: function(req) {

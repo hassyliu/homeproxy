@@ -10,8 +10,12 @@ check_list_update() {
 	local listrepo="$2"
 	local listref="$3"
 	local listname="$4"
+	local list_path="&path=$listname"
 
-	local list_info="$(gh api "repos/$listrepo/commits?sha=$listref&path=$listname&per_page=1")"
+	# geosite_list 是规则集仓库的文件目录，版本取整个分支的最新提交
+	[ "$listtype" != "geosite_list" ] || list_path=""
+
+	local list_info="$(gh api "repos/$listrepo/commits?sha=$listref$list_path&per_page=1")"
 	local list_sha="$(echo -e "$list_info" | jq -r ".[].sha")"
 	local list_ver="$(echo -e "$list_info" | jq -r ".[].commit.message" | grep -Eo "[0-9-]+" | tr -d '-')"
 	if [ -z "$list_sha" ] || [ -z "$list_ver" ]; then
@@ -28,10 +32,23 @@ check_list_update() {
 		echo -e "[${listtype^^}] Local version: $local_list_ver, latest version: $list_ver."
 	fi
 
-	if ! curl -fsSL "https://raw.githubusercontent.com/$listrepo/$list_sha/$listname" -o "$TEMP_DIR/$listname" || [ ! -s "$TEMP_DIR/$listname" ]; then
+	local list_url="https://raw.githubusercontent.com/$listrepo/$list_sha/$listname"
+	[ "$listtype" != "geosite_list" ] || list_url="https://data.jsdelivr.com/v1/packages/gh/$listrepo@$list_sha?structure=flat"
+
+	if ! curl -fsSL "$list_url" -o "$TEMP_DIR/$listname" || [ ! -s "$TEMP_DIR/$listname" ]; then
 		rm -f "$TEMP_DIR/$listname"
 		echo -e "[${listtype^^}] Update failed."
 		return 1
+	fi
+
+	if [ "$listtype" == "geosite_list" ]; then
+		jq -r ".files[].name" "$TEMP_DIR/$listname" | \
+			sed -n "s/^\/geosite-\([a-z0-9][a-z0-9!@._-]*\)\.srs$/\1/p" > "$TEMP_DIR/$listname.tmp"
+		mv -f "$TEMP_DIR/$listname.tmp" "$TEMP_DIR/$listname"
+		if [ ! -s "$TEMP_DIR/$listname" ]; then
+			echo -e "[${listtype^^}] Update failed."
+			return 1
+		fi
 	fi
 
 	mv -f "$TEMP_DIR/$listname" "$RESOURCES_DIR/$listtype.${listname##*.}"
@@ -46,5 +63,6 @@ check_list_update "china_ip6" "1715173329/IPCIDR-CHINA" "master" "ipv6.txt"
 check_list_update "gfw_list" "Loyalsoldier/v2ray-rules-dat" "release" "gfw.txt"
 check_list_update "china_list" "Loyalsoldier/v2ray-rules-dat" "release" "direct-list.txt" && \
 	sed -i -e "s/full://g" -e "/:/d" "$RESOURCES_DIR/china_list.txt"
+check_list_update "geosite_list" "1715173329/sing-geosite" "rule-set-unstable" "geosite_list.txt"
 
 rm -rf "$TEMP_DIR"

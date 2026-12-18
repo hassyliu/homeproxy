@@ -3143,3 +3143,66 @@ msgstr "每行一个，例如 <code>1.1.1.1</code> 或 <code>91.108.0.0/16</code
 
 msgid "valid IP address or CIDR"
 msgstr "有效 IP 地址或 CIDR"
+
+msgid "Domain rule list"
+msgstr "域名规则列表"
+
+msgid "Domain rule list version"
+msgstr "域名规则列表版本"
+
+msgid "Search and tick the sites or categories to match. Suffix <code>@cn</code> / <code>@!cn</code> / <code>@ads</code> means only the domains of it accessible in China / outside China / used for ads."
+msgstr "搜索并勾选要匹配的网站或分类。后缀 <code>@cn</code> / <code>@!cn</code> / <code>@ads</code> 表示只包含其中的国内可用 / 境外 / 广告域名。"
+
+msgid "Search, e.g. netflix"
+msgstr "搜索，例如 netflix、广告、游戏"
+
+msgid "No matching list."
+msgstr "没有匹配的列表。"
+
+msgid "%d more, type to narrow down the results."
+msgstr "还有 %d 个，请输入关键词缩小范围。"
+
+msgid "Domain rule list is unavailable, please update it on the service status page."
+msgstr "域名规则列表不可用，请在服务状态页面更新。"
+
+msgid "Download failed"
+msgstr "下载失败"
+
+msgid "Download failed, it will be retried when the service starts."
+msgstr "下载失败，服务启动时会再次尝试。"
+
+msgid "Downloading..."
+msgstr "下载中..."
+
+msgid "%d lists in total"
+msgstr "共 %d 个列表"
+
+msgid "AI services outside China"
+msgstr "国外 AI 服务"
+
+msgid "Microsoft"
+msgstr "微软"
+
+msgid "Apple"
+msgstr "苹果"
+
+msgid "Games"
+msgstr "游戏"
+
+msgid "Bilibili"
+msgstr "哔哩哔哩"
+
+msgid "Advertisements"
+msgstr "广告"
+
+msgid "Adult sites"
+msgstr "成人网站"
+
+msgid "GFW list"
+msgstr "GFW 列表"
+
+msgid "Sites outside China"
+msgstr "境外网站"
+
+msgid "Sites in China"
+msgstr "国内网站"

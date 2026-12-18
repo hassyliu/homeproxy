@@ -257,6 +257,10 @@ return view.extend({
 		o.cfgvalue = L.bind(getResVersion, this, o, 'gfw_list');
 		o.rawhtml = true;
 
+		o = s.option(form.DummyValue, '_geosite_list_version', _('Domain rule list version'));
+		o.cfgvalue = L.bind(getResVersion, this, o, 'geosite_list');
+		o.rawhtml = true;
+
 		o = s.option(form.Value, 'github_token', _('GitHub token'));
 		o.password = true;
 		o.renderWidget = function() {

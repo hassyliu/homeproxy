@@ -51,6 +51,9 @@ start_service() {
 	mkdir -p "$RUN_DIR"
 
 	if [ "$outbound_node" != "nil" ]; then
+		# 补齐分流规则用到、但本地缺失的域名规则集
+		sh "$HP_DIR/scripts/update_ruleset.sh" sync
+
 		# Generate/Validate client config
 		ucode -S "$HP_DIR/scripts/generate_client.uc" 2>>"$LOG_PATH"
 
@@ -112,6 +115,12 @@ start_service() {
 			sed -r -e '/^\s*$/d' -e "s/(.*)/server=\/\1\/127.0.0.1#$dns_port\nnftset=\/\1\\/4#inet#fw4#homeproxy_wan_proxy_addr_v4$shunt_nftset_v6/g" \
 				"$RUN_DIR/shunt_list.txt" > "$DNSMASQ_DIR/shunt_list.conf"
 		fi
+
+		# 封锁的域名列表：只需交给 sing-box 返回 NXDOMAIN，不需要 nftset
+		if [ -s "$RUN_DIR/shunt_block_list.txt" ]; then
+			sed -r -e '/^\s*$/d' -e "s/(.*)/server=\/\1\/127.0.0.1#$dns_port/g" \
+				"$RUN_DIR/shunt_block_list.txt" > "$DNSMASQ_DIR/shunt_block_list.conf"
+		fi
 		/etc/init.d/dnsmasq restart >"/dev/null" 2>&1
 
 		# Setup routing table
@@ -166,6 +175,7 @@ start_service() {
 			procd_add_jail_mount_rw "$RUN_DIR/sing-box-c.log"
 			[ "$routing_mode" != "bypass_mainland_china" ] || procd_add_jail_mount_rw "$RUN_DIR/cache.db"
 			procd_add_jail_mount "$HP_DIR/certs/"
+			[ ! -d "$HP_DIR/ruleset/shunt" ] || procd_add_jail_mount "$HP_DIR/ruleset/shunt/"
 			procd_add_jail_mount "/etc/ssl/"
 			procd_add_jail_mount "/etc/localtime"
 			procd_add_jail_mount "/etc/TZ"
@@ -318,7 +328,7 @@ stop_service() {
 
 	rm -f "$RUN_DIR/sing-box-c.json" "$RUN_DIR/sing-box-c.log" \
 		"$RUN_DIR/sing-box-s.json" "$RUN_DIR/sing-box-s.log" \
-		"$RUN_DIR/shunt_list.txt"
+		"$RUN_DIR/shunt_list.txt" "$RUN_DIR/shunt_block_list.txt"
 
 	log "Service stopped."
 }

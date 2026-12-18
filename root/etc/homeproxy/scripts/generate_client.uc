@@ -7,13 +7,13 @@
 
 'use strict';
 
-import { readfile, unlink, writefile } from 'fs';
+import { access, readfile, unlink, writefile } from 'fs';
 import { isnan } from 'math';
 import { connect } from 'ubus';
 import { cursor } from 'uci';
 
 import {
-	isEmpty, parseURL, strToBool, strToInt, strToTime,
+	isEmpty, parseURL, shellQuote, strToBool, strToInt, strToTime,
 	removeBlankAttrs, validation, HP_DIR, RUN_DIR
 } from 'homeproxy';
 
@@ -143,8 +143,38 @@ function to_array(res) {
 	return (type(res) === 'array') ? res : [res];
 }
 
+const shunt_ruleset_dir = HP_DIR + '/ruleset/shunt';
+
+/* 取出规则集中的域名供 dnsmasq 使用，dnsmasq 无法表达的关键字和正则会被忽略 */
+function expand_geosite(name) {
+	const tmpfile = RUN_DIR + '/geosite-expand.json';
+	const exitcode = system(sprintf('/usr/bin/sing-box rule-set decompile %s -o %s >/dev/null 2>&1',
+		shellQuote(`${shunt_ruleset_dir}/${name}.srs`), tmpfile));
+	const content = (exitcode === 0) ? readfile(tmpfile) : null;
+	unlink(tmpfile);
+
+	let domains = [];
+	if (content)
+		for (let rule in json(content).rules)
+			for (let domain in [...to_array(rule.domain), ...to_array(rule.domain_suffix)]) {
+				domain = ltrim(domain, '.');
+				if (match(domain, /^[A-Za-z0-9._-]+$/))
+					push(domains, domain);
+			}
+
+	if (isEmpty(domains))
+		warn(sprintf('Domain list %s: no domain can be used by dnsmasq.\n', name));
+
+	return domains;
+}
+
+function get_geosite_tags(names) {
+	return map(names, (name) => 'shunt-geosite-' + name);
+}
+
 let shunt_rules = [],
     shunt_domains = [],
+    shunt_geosite = [],
     shunt_nodes = [];
 
 uci.foreach(uciconfig, ucishuntrule, (cfg) => {
@@ -155,7 +185,20 @@ uci.foreach(uciconfig, ucishuntrule, (cfg) => {
 	const domain_suffix = filter(to_array(cfg.domain_suffix), (l) => match(l, /^[A-Za-z0-9._-]+$/)),
 	      ip_cidr = filter(to_array(cfg.ip_cidr), (l) => match(l, /^[0-9A-Fa-f.:\/]+$/));
 
-	if (isEmpty(domain_suffix) && isEmpty(ip_cidr))
+	const geosite = filter(to_array(cfg.geosite), (l) => {
+		if (!match(l, /^[a-z0-9][a-z0-9!@._-]*$/))
+			return false;
+
+		/* 缺少规则集文件会导致 sing-box 无法启动，跳过并记录 */
+		if (!access(`${shunt_ruleset_dir}/${l}.srs`)) {
+			warn(sprintf('Shunt rule %s: domain list %s is not downloaded, skipped.\n', cfg.label || cfg['.name'], l));
+			return false;
+		}
+
+		return true;
+	});
+
+	if (isEmpty(domain_suffix) && isEmpty(ip_cidr) && isEmpty(geosite))
 		return;
 
 	if (!(cfg.outbound in ['direct-out', 'block-out'])) {
@@ -170,13 +213,16 @@ uci.foreach(uciconfig, ucishuntrule, (cfg) => {
 	push(shunt_rules, {
 		outbound: cfg.outbound,
 		domain_suffix: length(domain_suffix) ? domain_suffix : null,
-		ip_cidr: length(ip_cidr) ? ip_cidr : null
+		ip_cidr: length(ip_cidr) ? ip_cidr : null,
+		geosite: length(geosite) ? geosite : null
 	});
 	shunt_domains = [...shunt_domains, ...domain_suffix];
+	shunt_geosite = [...shunt_geosite, ...geosite];
 });
 
 shunt_nodes = uniq(shunt_nodes);
 shunt_domains = uniq(shunt_domains);
+shunt_geosite = uniq(shunt_geosite);
 /* UCI config end */
 
 /* Config helper start */
@@ -502,18 +548,36 @@ if (!isEmpty(main_node)) {
 	config.dns.final = 'main-dns';
 
 	/* Shunt rules: 域名通过对应节点解析，优先于后面的 DNS 规则 */
-	if (length(shunt_domains)) {
+	if (length(shunt_domains) || length(shunt_geosite)) {
 		/* 过滤 SVCB/HTTPS 查询，避免客户端绕过 nftset */
-		push(config.dns.rules, {
-			domain_suffix: shunt_domains,
-			query_type: [64, 65],
-			action: 'reject'
-		});
+		if (length(shunt_domains))
+			push(config.dns.rules, {
+				domain_suffix: shunt_domains,
+				query_type: [64, 65],
+				action: 'reject'
+			});
+		if (length(shunt_geosite))
+			push(config.dns.rules, {
+				rule_set: get_geosite_tags(shunt_geosite),
+				query_type: [64, 65],
+				action: 'reject'
+			});
 
 		let shunt_dns_nodes = [];
 		for (let rule in shunt_rules) {
-			if (isEmpty(rule.domain_suffix) || rule.outbound === 'block-out')
+			if (isEmpty(rule.domain_suffix) && isEmpty(rule.geosite))
 				continue;
+
+			if (rule.outbound === 'block-out') {
+				/* 封锁的域名列表可能非常大（如广告），直接在 DNS 层拦截 */
+				if (rule.geosite)
+					push(config.dns.rules, {
+						rule_set: get_geosite_tags(rule.geosite),
+						action: 'predefined',
+						rcode: 'NXDOMAIN'
+					});
+				continue;
+			}
 
 			let server;
 			if (rule.outbound === 'direct-out')
@@ -525,11 +589,18 @@ if (!isEmpty(main_node)) {
 				push(shunt_dns_nodes, rule.outbound);
 			}
 
-			push(config.dns.rules, {
-				domain_suffix: rule.domain_suffix,
-				action: 'route',
-				server: server
-			});
+			if (rule.domain_suffix)
+				push(config.dns.rules, {
+					domain_suffix: rule.domain_suffix,
+					action: 'route',
+					server: server
+				});
+			if (rule.geosite)
+				push(config.dns.rules, {
+					rule_set: get_geosite_tags(rule.geosite),
+					action: 'route',
+					server: server
+				});
 		}
 
 		for (let node in uniq(shunt_dns_nodes))
@@ -903,12 +974,31 @@ config.route = {
 };
 
 /* Shunt rules: 紧跟在 sniff 之后，优先于其它所有路由规则 */
-for (let rule in shunt_rules)
-	push(config.route.rules, {
-		domain_suffix: rule.domain_suffix,
-		ip_cidr: rule.ip_cidr,
+for (let rule in shunt_rules) {
+	const target = {
 		action: (rule.outbound === 'block-out') ? 'reject' : 'route',
 		outbound: (rule.outbound === 'block-out') ? null : get_shunt_outbound(rule.outbound)
+	};
+
+	if (rule.domain_suffix || rule.ip_cidr)
+		push(config.route.rules, {
+			domain_suffix: rule.domain_suffix,
+			ip_cidr: rule.ip_cidr,
+			...target
+		});
+	if (rule.geosite)
+		push(config.route.rules, {
+			rule_set: get_geosite_tags(rule.geosite),
+			...target
+		});
+}
+
+for (let name in shunt_geosite)
+	push(config.route.rule_set, {
+		type: 'local',
+		tag: 'shunt-geosite-' + name,
+		format: 'binary',
+		path: `${shunt_ruleset_dir}/${name}.srs`
 	});
 
 /* Routing rules */
@@ -1077,8 +1167,38 @@ if (routing_mode in ['bypass_mainland_china', 'custom']) {
 system('mkdir -p ' + RUN_DIR);
 writefile(RUN_DIR + '/sing-box-c.json', sprintf('%.J\n', removeBlankAttrs(config)));
 
-/* 分流域名交给 init 脚本生成 dnsmasq nftset 规则 */
-if (length(shunt_domains))
-	writefile(RUN_DIR + '/shunt_list.txt', join('\n', shunt_domains) + '\n');
-else
-	unlink(RUN_DIR + '/shunt_list.txt');
+/* 分流域名交给 init 脚本生成 dnsmasq 规则 */
+function write_domain_list(filename, domains) {
+	if (length(domains))
+		writefile(`${RUN_DIR}/${filename}`, join('\n', uniq(domains)) + '\n');
+	else
+		unlink(`${RUN_DIR}/${filename}`);
+}
+
+/*
+ * 封锁的域名列表不加入 nftset：
+ * - 绕过中国大陆 / 全局模式下 DNS 已全部经过 sing-box，由其返回 NXDOMAIN
+ * - GFWList / 仅代理中国大陆模式下需要让 dnsmasq 把这些域名转发给 sing-box
+ * - 自定义模式没有上述 DNS 规则，绕过大陆流量时仍需 nftset 才能进入 sing-box
+ */
+const block_needs_nftset = (routing_mode === 'custom' &&
+	uci.get(uciconfig, uciroutingsetting, 'bypass_cn_traffic') === '1');
+
+let nftset_geosite = [],
+    block_geosite = [];
+for (let rule in shunt_rules) {
+	if (rule.outbound !== 'block-out' || block_needs_nftset)
+		nftset_geosite = [...nftset_geosite, ...to_array(rule.geosite)];
+	else if (routing_mode in ['gfwlist', 'proxy_mainland_china'])
+		block_geosite = [...block_geosite, ...to_array(rule.geosite)];
+}
+
+let nftset_domains = shunt_domains,
+    block_domains = [];
+for (let name in uniq(nftset_geosite))
+	nftset_domains = [...nftset_domains, ...expand_geosite(name)];
+for (let name in uniq(block_geosite))
+	block_domains = [...block_domains, ...expand_geosite(name)];
+
+write_domain_list('shunt_list.txt', nftset_domains);
+write_domain_list('shunt_block_list.txt', block_domains);
